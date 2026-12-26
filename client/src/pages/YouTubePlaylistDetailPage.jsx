@@ -38,6 +38,7 @@ import { toggleVisibility } from '../redux/slices/adminSlice';
 import LoadingSpinner from '../components/ui/LoadingSpinner';
 import VisualDateTimePicker from '../components/ui/VisualDateTimePicker';
 import api from '../utils/api';
+import { buildShareUrl } from '../utils/authRedirect';
 import toast from 'react-hot-toast';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import {
@@ -517,7 +518,7 @@ const YouTubePlaylistDetailPage = () => {
   };
 
   const handleShareResource = async () => {
-    const shareUrl = window.location.href;
+    const shareUrl = buildShareUrl(window.location.href);
     const itemTitle = isSingleVideo ? (activeVideo?.title || currentPlaylist?.title) : currentPlaylist?.title;
     const shareTitle = itemTitle ? `${itemTitle} — OrganizeUp` : 'YouTube Content — OrganizeUp';
     const shareText = `Check out "${itemTitle || 'this content'}" on OrganizeUp!`;

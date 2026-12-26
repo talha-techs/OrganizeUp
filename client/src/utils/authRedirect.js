@@ -4,6 +4,18 @@
  */
 
 const STORAGE_KEY = 'organizeup_post_auth_redirect';
+const KNOWN_USER_KEY = 'organizeup_known_user';
+
+const SHAREABLE_PREFIXES = [
+  '/books/',
+  '/courses/',
+  '/workspaces/',
+  '/sections/',
+  '/youtube-playlists/',
+  '/invite/',
+  '/tools/',
+  '/captures/',
+];
 
 // Blocklist of authentication/system paths that should never be redirect targets
 const DISALLOWED_PATHS = [
@@ -12,6 +24,83 @@ const DISALLOWED_PATHS = [
   '/auth/google/success',
   '/auth/google',
 ];
+
+/**
+ * Marks this browser as belonging to a previously authenticated user
+ * so reloads or session expirations don't show new-user "shared resource" onboarding.
+ */
+export const markKnownUser = () => {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(KNOWN_USER_KEY, '1');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+export const isKnownUser = () => {
+  try {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(KNOWN_USER_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Checks if a path points to a shareable resource page.
+ */
+export const isShareableResourcePath = (path) => {
+  if (!path || typeof path !== 'string') return false;
+  const clean = path.split('?')[0].split('#')[0].toLowerCase();
+  return SHAREABLE_PREFIXES.some((prefix) => clean.startsWith(prefix));
+};
+
+/**
+ * Appends ?shared=1 to a resource URL when generating explicit share links.
+ */
+export const buildShareUrl = (rawUrl) => {
+  try {
+    const base = rawUrl || (typeof window !== 'undefined' ? window.location.href : '');
+    const parsed = new URL(base);
+    parsed.searchParams.set('shared', '1');
+    return parsed.toString();
+  } catch {
+    return rawUrl || '';
+  }
+};
+
+/**
+ * Determines whether Login/Signup should show the "Shared Resource" onboarding banner.
+ * Only shown for unregistered/new visitors or explicit ?shared=1 links when NOT a session timeout.
+ */
+export const shouldShowSharedBanner = ({ redirectTarget, searchParams } = {}) => {
+  if (!redirectTarget || redirectTarget === '/dashboard') return false;
+  if (!isShareableResourcePath(redirectTarget)) return false;
+
+  const currentParams =
+    searchParams ||
+    (typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null);
+
+  const reason = currentParams?.get('reason') || '';
+  if (reason === 'session_expired' || reason === 'auth') {
+    return false;
+  }
+
+  let hasSharedFlag = currentParams?.get('shared') === '1';
+  if (!hasSharedFlag && redirectTarget.includes('?')) {
+    try {
+      const targetQuery = redirectTarget.split('?')[1].split('#')[0];
+      hasSharedFlag = new URLSearchParams(targetQuery).get('shared') === '1';
+    } catch {
+      // ignore
+    }
+  }
+
+  if (hasSharedFlag && !isKnownUser()) return true;
+  return !isKnownUser();
+};
 
 /**
  * Validates if a redirect URL is safe to navigate to (prevents Open Redirect vulnerabilities).

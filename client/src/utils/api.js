@@ -35,6 +35,7 @@ const PUBLIC_PATHS = [
   "/auth/google/success",
   "/docs",
   "/explore",
+  "/invite",
 ];
 
 // Handle 401 responses
@@ -47,13 +48,19 @@ api.interceptors.response.use(
 
       const currentPath = window.location.pathname;
       const isPublicPath = PUBLIC_PATHS.some(
-        (path) => currentPath === path || currentPath.startsWith("/docs")
+        (path) =>
+          currentPath === path ||
+          currentPath.startsWith("/docs") ||
+          currentPath.startsWith("/invite"),
       );
 
       // Only redirect if the user is on a protected route that requires authentication
       if (!isPublicPath) {
-        const returnPath = window.location.pathname + (window.location.search || '') + (window.location.hash || '');
-        window.location.href = `/login?redirect=${encodeURIComponent(returnPath)}`;
+        const returnPath =
+          window.location.pathname +
+          (window.location.search || "") +
+          (window.location.hash || "");
+        window.location.href = `/login?redirect=${encodeURIComponent(returnPath)}&reason=session_expired`;
       }
     }
     return Promise.reject(error);

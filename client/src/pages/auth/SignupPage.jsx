@@ -18,6 +18,7 @@ import {
   saveAuthRedirect,
   clearAuthRedirect,
   getResourceLabel,
+  shouldShowSharedBanner,
 } from '../../utils/authRedirect';
 import toast from 'react-hot-toast';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
@@ -108,7 +109,7 @@ const SignupPage = () => {
     window.location.href = `${apiUrl}/api/auth/google`;
   };
 
-  const isSharedResource = redirectTarget && redirectTarget !== '/dashboard';
+  const isSharedResource = shouldShowSharedBanner({ redirectTarget, searchParams });
   const targetLabel = getResourceLabel(redirectTarget);
 
   return (

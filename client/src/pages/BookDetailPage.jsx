@@ -59,6 +59,7 @@ import VisualDateTimePicker from '../components/ui/VisualDateTimePicker';
 import PdfReader from '../components/books/PdfReader';
 import ReadingSessionTimer from '../components/books/ReadingSessionTimer';
 import { scheduleClientReminder, cancelClientReminder } from '../utils/notificationService';
+import { buildShareUrl } from '../utils/authRedirect';
 import toast from 'react-hot-toast';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 
@@ -554,7 +555,7 @@ const BookDetailPage = () => {
   };
 
   const handleShareResource = async () => {
-    const shareUrl = window.location.href;
+    const shareUrl = buildShareUrl(window.location.href);
     const shareTitle = currentBook?.title ? `${currentBook.title} — OrganizeUp` : 'Book — OrganizeUp';
     const shareText = `Check out "${currentBook?.title || 'this book'}" on OrganizeUp!`;
 

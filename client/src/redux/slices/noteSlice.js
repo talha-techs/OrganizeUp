@@ -203,6 +203,68 @@ const noteSlice = createSlice({
       }
       sortNotesArray(state.notes);
     },
+    syncSavedNoteMeta: (state, action) => {
+      const { note: savedNote, isLatest = true } = action.payload || {};
+      if (!savedNote) return;
+      const serverId = savedNote._id || savedNote.id;
+      const clientId = savedNote.clientId;
+
+      // Update activeNote metadata (_id, version, updatedAt) WITHOUT overwriting live title/body while typing
+      if (state.activeNote) {
+        const matchesActive =
+          (serverId && state.activeNote._id === serverId) ||
+          (clientId && state.activeNote.clientId && state.activeNote.clientId === clientId);
+
+        if (matchesActive) {
+          state.activeNote._id = serverId;
+          state.activeNote.id = serverId;
+          state.activeNote.isLocalDraft = false;
+          if (savedNote.version !== undefined) state.activeNote.version = savedNote.version;
+          if (savedNote.createdAt) state.activeNote.createdAt = savedNote.createdAt;
+          if (savedNote.updatedAt) state.activeNote.updatedAt = savedNote.updatedAt;
+          state.activeNoteId = serverId;
+        }
+      }
+
+      // Update list entry metadata (and text only if this response corresponds to the latest edit)
+      const idx = state.notes.findIndex(
+        (n) => (serverId && (n._id === serverId || n.id === serverId)) || (clientId && n.clientId === clientId)
+      );
+      const listPatch = {
+        _id: serverId,
+        id: serverId,
+        clientId: clientId || null,
+        version: savedNote.version || 1,
+        createdAt: savedNote.createdAt || new Date().toISOString(),
+        updatedAt: savedNote.updatedAt || new Date().toISOString(),
+        isLocalDraft: false,
+      };
+      if (isLatest) {
+        listPatch.title = savedNote.title !== undefined ? savedNote.title : '';
+        listPatch.body = savedNote.body !== undefined ? savedNote.body : '';
+        listPatch.snippet = savedNote.body
+          ? savedNote.body.slice(0, 160).replace(/\r?\n/g, ' ')
+          : (savedNote.snippet || '');
+        listPatch.pinned = Boolean(savedNote.pinned);
+        listPatch.archived = Boolean(savedNote.archived);
+        listPatch.tags = savedNote.tags || [];
+      }
+
+      if (idx !== -1) {
+        state.notes[idx] = { ...state.notes[idx], ...listPatch };
+      } else {
+        state.notes.unshift({
+          title: savedNote.title || '',
+          body: savedNote.body || '',
+          snippet: savedNote.body ? savedNote.body.slice(0, 160).replace(/\r?\n/g, ' ') : '',
+          pinned: Boolean(savedNote.pinned),
+          archived: Boolean(savedNote.archived),
+          tags: savedNote.tags || [],
+          ...listPatch,
+        });
+      }
+      sortNotesArray(state.notes);
+    },
     removeNoteFromList: (state, action) => {
       const targetId = action.payload;
       state.notes = state.notes.filter(
@@ -360,6 +422,7 @@ export const {
   setActiveNote,
   updateActiveNoteDraft,
   upsertNoteInList,
+  syncSavedNoteMeta,
   removeNoteFromList,
   setSaveStatus,
   setViewFilter,

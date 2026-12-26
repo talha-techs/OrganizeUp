@@ -192,7 +192,10 @@ const adminLimiter = rateLimit({
 });
 
 // Routes
-app.use("/api/auth", authLimiter, authRoutes);
+app.use("/api/auth/login", authLimiter);
+app.use("/api/auth/register", authLimiter);
+app.use("/api/auth/google", authLimiter);
+app.use("/api/auth", apiLimiter, authRoutes);
 app.use("/api/books", apiLimiter, bookRoutes);
 app.use("/api/audiobooks", apiLimiter, audiobookRoutes);
 app.use("/api/courses", apiLimiter, courseRoutes);

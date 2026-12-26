@@ -40,6 +40,7 @@ import { addToLibrary, removeFromLibrary } from '../redux/slices/librarySlice';
 import LoadingSpinner from '../components/ui/LoadingSpinner';
 import DriveImportModal from '../components/forms/DriveImportModal';
 import FileViewer from '../components/ui/FileViewer';
+import { buildShareUrl } from '../utils/authRedirect';
 import toast from 'react-hot-toast';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 
@@ -469,7 +470,7 @@ const CourseDetailPage = () => {
   };
 
   const handleShareResource = async () => {
-    const shareUrl = window.location.href;
+    const shareUrl = buildShareUrl(window.location.href);
     const shareTitle = currentCourse?.title ? `${currentCourse.title} — OrganizeUp` : 'Course — OrganizeUp';
     const shareText = `Check out "${currentCourse?.title || 'this course'}" on OrganizeUp!`;
 

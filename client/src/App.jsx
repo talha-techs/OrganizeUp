@@ -74,6 +74,7 @@ import InstallPrompt from './components/layout/InstallPrompt';
 import QuickCaptureModal from './components/capture/QuickCaptureModal';
 import GlobalReminderWatcher from './components/common/GlobalReminderWatcher';
 import { openQuickCapture } from './redux/slices/captureSlice';
+import { clearAuthRedirect, markKnownUser } from './utils/authRedirect';
 
 const App = () => {
   const dispatch = useDispatch();
@@ -87,6 +88,27 @@ const App = () => {
   useEffect(() => {
     dispatch(getMe());
   }, [dispatch]);
+
+  // Keep known-user marker in sync and clean stale auth redirect / ?shared=1 when already logged in
+  useEffect(() => {
+    if (!user) return;
+    markKnownUser();
+    const authPages = ['/login', '/signup', '/auth/google/success'];
+    if (!authPages.includes(location.pathname)) {
+      clearAuthRedirect();
+      if (location.search) {
+        const sp = new URLSearchParams(location.search);
+        if (sp.has('shared')) {
+          sp.delete('shared');
+          const nextSearch = sp.toString();
+          navigate(
+            `${location.pathname}${nextSearch ? `?${nextSearch}` : ''}${location.hash || ''}`,
+            { replace: true },
+          );
+        }
+      }
+    }
+  }, [user, location.pathname, location.search, location.hash, navigate]);
 
   // Global shortcut listeners (Ctrl+K, Ctrl+Shift+S, N for notes, custom event)
   useEffect(() => {

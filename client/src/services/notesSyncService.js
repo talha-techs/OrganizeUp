@@ -19,6 +19,8 @@ class NotesSyncManager {
     this.debounceTimers = new Map();
     this.isFlushing = false;
     this.activeDrafts = new Map(); // draftKey -> draft object
+    this.draftEpochs = new Map(); // draftKey -> monotonically increasing edit counter
+    this.clientToServerId = new Map(); // clientId -> MongoDB _id after initial POST
     this.setupListeners();
   }
 
@@ -89,19 +91,33 @@ class NotesSyncManager {
     onSuccess,
   }) {
     const uid = userId || getCurrentUserId() || 'default';
-    const rawKey = noteId || clientId;
+    const resolvedNoteId =
+      noteId && !String(noteId).startsWith('local-')
+        ? noteId
+        : (clientId && this.clientToServerId.get(clientId)) || null;
+    const rawKey = resolvedNoteId || clientId;
     if (!rawKey) return;
     const draftKey = `${uid}:${rawKey}`;
 
+    const nextEpoch = (this.draftEpochs.get(draftKey) || 0) + 1;
+    this.draftEpochs.set(draftKey, nextEpoch);
+    if (clientId) {
+      this.draftEpochs.set(`${uid}:${clientId}`, nextEpoch);
+    }
+
     // Immediately record locally (keeps local draft until server confirms)
     this.saveDraftLocally(
-      { id: noteId, clientId, ...draftData, version: baseVersion, userId: uid, isDirty: true },
+      { id: resolvedNoteId, clientId, ...draftData, version: baseVersion, userId: uid, isDirty: true },
       uid
     );
 
-    // Clear any previous debounce timer for this note
+    // Clear any previous debounce timer for this note (both clientId and serverId keys)
     if (this.debounceTimers.has(draftKey)) {
       clearTimeout(this.debounceTimers.get(draftKey));
+    }
+    if (clientId && `${uid}:${clientId}` !== draftKey && this.debounceTimers.has(`${uid}:${clientId}`)) {
+      clearTimeout(this.debounceTimers.get(`${uid}:${clientId}`));
+      this.debounceTimers.delete(`${uid}:${clientId}`);
     }
 
     if (onStatusChange) {
@@ -111,11 +127,12 @@ class NotesSyncManager {
     const timer = setTimeout(async () => {
       this.debounceTimers.delete(draftKey);
       await this.executeSync({
-        noteId,
+        noteId: resolvedNoteId,
         clientId,
         draftData,
         baseVersion,
         userId: uid,
+        epoch: nextEpoch,
         onStatusChange,
         onSuccess,
       });
@@ -133,12 +150,17 @@ class NotesSyncManager {
     draftData,
     baseVersion,
     userId,
+    epoch,
     onStatusChange,
     onSuccess,
     retryCount = 0,
   }) {
     const uid = userId || getCurrentUserId() || 'default';
-    const rawKey = noteId || clientId;
+    const resolvedNoteId =
+      noteId && !String(noteId).startsWith('local-')
+        ? noteId
+        : (clientId && this.clientToServerId.get(clientId)) || null;
+    const rawKey = resolvedNoteId || clientId;
     const draftKey = `${uid}:${rawKey}`;
 
     // Check online status
@@ -146,15 +168,15 @@ class NotesSyncManager {
       if (onStatusChange) {
         onStatusChange({ status: 'offline', message: 'Offline, will sync' });
       }
-      await this.enqueueForSync({ noteId, clientId, draftData, baseVersion, userId: uid });
+      await this.enqueueForSync({ noteId: resolvedNoteId, clientId, draftData, baseVersion, userId: uid });
       return;
     }
 
     try {
       let res;
-      if (noteId && !noteId.startsWith('local-')) {
+      if (resolvedNoteId && !String(resolvedNoteId).startsWith('local-')) {
         // PATCH existing note
-        res = await api.patch(`/notes/${noteId}`, {
+        res = await api.patch(`/notes/${resolvedNoteId}`, {
           ...draftData,
           baseVersion,
         });
@@ -168,39 +190,53 @@ class NotesSyncManager {
 
       if (res.data?.success) {
         const savedNote = res.data.note;
+        const resolvedClientId = savedNote.clientId || clientId;
+        if (resolvedClientId && savedNote._id) {
+          this.clientToServerId.set(resolvedClientId, savedNote._id);
+        }
 
-        // Keep local draft in Dexie and mark isDirty: false once server confirms
         const newDraftKey = `${uid}:${savedNote._id}`;
-        if (draftKey !== newDraftKey) {
-          // If clientId was replaced by server MongoDB _id, cleanup old temporary key
-          await notesDb.drafts.delete(draftKey).catch(() => {});
-          this.activeDrafts.delete(draftKey);
+        const currentEpoch = Math.max(
+          this.draftEpochs.get(newDraftKey) || 0,
+          this.draftEpochs.get(draftKey) || 0,
+          resolvedClientId ? (this.draftEpochs.get(`${uid}:${resolvedClientId}`) || 0) : 0,
+        );
+        const isLatest = epoch === undefined || epoch >= currentEpoch;
+
+        // If user kept typing while this save was in flight, do NOT mark dirty=false or overwrite activeDrafts
+        if (isLatest) {
+          if (draftKey !== newDraftKey) {
+            // If clientId was replaced by server MongoDB _id, cleanup old temporary key
+            await notesDb.drafts.delete(draftKey).catch(() => {});
+            this.activeDrafts.delete(draftKey);
+          }
+
+          const confirmedRecord = {
+            draftKey: newDraftKey,
+            userId: uid,
+            id: savedNote._id,
+            noteId: savedNote._id,
+            clientId: resolvedClientId || null,
+            title: savedNote.title,
+            body: savedNote.body,
+            pinned: savedNote.pinned,
+            archived: savedNote.archived,
+            tags: savedNote.tags || [],
+            version: savedNote.version,
+            isDirty: false,
+            updatedAt: Date.now(),
+          };
+
+          await notesDb.drafts.put(confirmedRecord);
+          this.activeDrafts.set(newDraftKey, confirmedRecord);
+
+          if (onStatusChange) {
+            onStatusChange({ status: 'saved', message: 'Saved' });
+          }
         }
 
-        const confirmedRecord = {
-          draftKey: newDraftKey,
-          userId: uid,
-          id: savedNote._id,
-          noteId: savedNote._id,
-          clientId: savedNote.clientId || clientId || null,
-          title: savedNote.title,
-          body: savedNote.body,
-          pinned: savedNote.pinned,
-          archived: savedNote.archived,
-          tags: savedNote.tags || [],
-          version: savedNote.version,
-          isDirty: false,
-          updatedAt: Date.now(),
-        };
-
-        await notesDb.drafts.put(confirmedRecord);
-        this.activeDrafts.set(newDraftKey, confirmedRecord);
-
-        if (onStatusChange) {
-          onStatusChange({ status: 'saved', message: 'Saved' });
-        }
         if (onSuccess) {
-          onSuccess(savedNote);
+          onSuccess(savedNote, { isLatest });
         }
       }
     } catch {

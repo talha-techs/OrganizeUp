@@ -9,6 +9,7 @@ import {
   saveAuthRedirect,
   clearAuthRedirect,
   getResourceLabel,
+  shouldShowSharedBanner,
 } from '../../utils/authRedirect';
 import toast from 'react-hot-toast';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
@@ -64,8 +65,27 @@ const LoginPage = () => {
     window.location.href = `${apiUrl}/api/auth/google`;
   };
 
-  const isSharedResource = redirectTarget && redirectTarget !== '/dashboard';
+  const authReason = searchParams.get('reason') || '';
+  const isSharedResource = shouldShowSharedBanner({ redirectTarget, searchParams });
+  const isReturningAuthRedirect =
+    !isSharedResource && Boolean(redirectTarget && redirectTarget !== '/dashboard');
   const targetLabel = getResourceLabel(redirectTarget);
+
+  const buildSignupHref = () => {
+    const params = new URLSearchParams();
+    if (redirectTarget && redirectTarget !== '/dashboard') {
+      params.set('redirect', redirectTarget);
+    }
+    if (authReason) {
+      params.set('reason', authReason);
+    }
+    const emailVal = formData.email || emailParam;
+    if (emailVal) {
+      params.set('email', emailVal);
+    }
+    const qs = params.toString();
+    return `/signup${qs ? `?${qs}` : ''}`;
+  };
 
   return (
     <div className="min-h-screen bg-canvas text-primary flex items-center justify-center px-4 relative overflow-hidden">
@@ -117,12 +137,27 @@ const LoginPage = () => {
             </p>
             <div className="pt-0.5">
               <Link
-                to={`/signup?redirect=${encodeURIComponent(redirectTarget)}${formData.email || emailParam ? `&email=${encodeURIComponent(formData.email || emailParam)}` : ''}`}
+                to={buildSignupHref()}
                 className="inline-flex items-center gap-1 text-accent font-semibold hover:underline"
               >
                 Don't have an account yet? Sign up free &rarr;
               </Link>
             </div>
+          </motion.div>
+        )}
+
+        {isReturningAuthRedirect && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-5 p-3.5 rounded-2xl bg-surface-raised border border-subtle text-center text-xs space-y-1 shadow-sm"
+          >
+            <p className="text-primary font-medium">
+              {authReason === 'session_expired' ? 'Your session expired' : 'Sign in to continue'}
+            </p>
+            <p className="text-secondary">
+              Log in to return directly to <strong className="text-primary font-medium">{targetLabel}</strong>.
+            </p>
           </motion.div>
         )}
 
@@ -198,7 +233,7 @@ const LoginPage = () => {
         <p className="text-center text-sm text-muted mt-6">
           Don't have an account?{' '}
           <Link
-            to={`/signup${isSharedResource ? `?redirect=${encodeURIComponent(redirectTarget)}` : ''}${formData.email || emailParam ? `&email=${encodeURIComponent(formData.email || emailParam)}` : ''}`}
+            to={buildSignupHref()}
             className="text-accent hover:underline font-medium"
           >
             Sign Up

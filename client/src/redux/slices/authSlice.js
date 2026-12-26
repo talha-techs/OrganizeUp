@@ -1,12 +1,22 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import api from "../../utils/api";
 import { unsubscribeUserFromPush } from "../../utils/pushManager";
+import { markKnownUser } from "../../utils/authRedirect";
 
 // Only persist user profile (not the token — auth uses httpOnly cookies)
-const storedUser = localStorage.getItem("user");
+const parseStoredUser = () => {
+  try {
+    const raw = localStorage.getItem("user");
+    if (!raw || raw === "undefined" || raw === "null") return null;
+    return JSON.parse(raw);
+  } catch {
+    localStorage.removeItem("user");
+    return null;
+  }
+};
 
 const initialState = {
-  user: storedUser ? JSON.parse(storedUser) : null,
+  user: parseStoredUser(),
   stats: null,
   notes: [],
   isLoading: false,
@@ -70,9 +80,10 @@ export const getMe = createAsyncThunk(
       localStorage.setItem("user", JSON.stringify(data.user));
       return data;
     } catch (error) {
-      return rejectWithValue(
-        error.response?.data?.message || "Failed to fetch user",
-      );
+      return rejectWithValue({
+        status: error.response?.status || null,
+        message: error.response?.data?.message || "Failed to fetch user",
+      });
     }
   },
 );
@@ -125,6 +136,7 @@ const authSlice = createSlice({
     },
     setCredentials: (state, action) => {
       state.user = action.payload.user;
+      markKnownUser();
       localStorage.setItem("user", JSON.stringify(action.payload.user));
       if (action.payload.token) {
         localStorage.setItem("token", action.payload.token);
@@ -141,6 +153,7 @@ const authSlice = createSlice({
       .addCase(register.fulfilled, (state, action) => {
         state.isLoading = false;
         state.user = action.payload.user;
+        markKnownUser();
       })
       .addCase(register.rejected, (state, action) => {
         state.isLoading = false;
@@ -154,6 +167,7 @@ const authSlice = createSlice({
       .addCase(login.fulfilled, (state, action) => {
         state.isLoading = false;
         state.user = action.payload.user;
+        markKnownUser();
       })
       .addCase(login.rejected, (state, action) => {
         state.isLoading = false;
@@ -162,14 +176,19 @@ const authSlice = createSlice({
       // Get Me
       .addCase(getMe.fulfilled, (state, action) => {
         state.user = action.payload.user;
+        markKnownUser();
         if (action.payload.token) {
           localStorage.setItem("token", action.payload.token);
         }
       })
-      .addCase(getMe.rejected, (state) => {
-        state.user = null;
-        localStorage.removeItem("user");
-        localStorage.removeItem("token");
+      .addCase(getMe.rejected, (state, action) => {
+        // Only invalidate local session if the backend explicitly returned 401 Unauthorized.
+        // Do not log out on transient network errors, cold-start 5xx, or 429 rate limits during reload.
+        if (action.payload?.status === 401) {
+          state.user = null;
+          localStorage.removeItem("user");
+          localStorage.removeItem("token");
+        }
       })
       // Update Profile
       .addCase(updateProfile.fulfilled, (state, action) => {

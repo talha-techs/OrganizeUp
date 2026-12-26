@@ -36,6 +36,7 @@ import {
   setActiveNoteId,
   updateActiveNoteDraft,
   upsertNoteInList,
+  syncSavedNoteMeta,
   removeNoteFromList,
   setSaveStatus,
   setViewFilter,
@@ -158,6 +159,12 @@ const NotesPage = () => {
   const editorTextareaRef = useRef(null);
   const activeNoteRef = useRef(activeNote);
   activeNoteRef.current = activeNote;
+  const localTitleRef = useRef(localTitle);
+  localTitleRef.current = localTitle;
+  const localBodyRef = useRef(localBody);
+  localBodyRef.current = localBody;
+  const loadedNoteRef = useRef({ id: null, clientId: null });
+  const hasUserEditedRef = useRef(false);
 
   // Memoized sorted notes list with pinned items permanently sorted to the top
   const sortedNotes = useMemo(() => {
@@ -214,18 +221,52 @@ const NotesPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.search]);
 
-  // Synchronize localTitle and localBody when activeNote changes
+  // Synchronize localTitle and localBody ONLY when switching to a different note
+  // (or receiving initial server content before the user starts typing).
+  // Never overwrite local editor state on autosave/draft updates so the cursor stays put.
   useEffect(() => {
-    if (activeNote) {
+    if (!activeNote) {
+      loadedNoteRef.current = { id: null, clientId: null };
+      hasUserEditedRef.current = false;
+      setLocalTitle('');
+      setLocalBody('');
+      return;
+    }
+
+    const prev = loadedNoteRef.current;
+    const isSameById = Boolean(prev.id && activeNote._id && prev.id === activeNote._id);
+    const isSameByClient = Boolean(
+      prev.clientId && activeNote.clientId && prev.clientId === activeNote.clientId,
+    );
+    const isSameNote = isSameById || isSameByClient;
+
+    if (!isSameNote) {
+      loadedNoteRef.current = {
+        id: activeNote._id || null,
+        clientId: activeNote.clientId || null,
+      };
+      hasUserEditedRef.current = false;
       setLocalTitle(activeNote.title || '');
       setLocalBody(activeNote.body || '');
-      // If we are selecting an existing note on mobile, display the editor
       if (window.innerWidth < 768) {
         setShowMobileEditor(true);
       }
     } else {
-      setLocalTitle('');
-      setLocalBody('');
+      // Keep refs updated when local-<clientId> transitions to server _id
+      loadedNoteRef.current = {
+        id: activeNote._id || prev.id,
+        clientId: activeNote.clientId || prev.clientId,
+      };
+      // If fetchNoteById returned full body after opening a note and the user hasn't typed yet, hydrate it
+      if (
+        !hasUserEditedRef.current &&
+        activeNote.body !== undefined &&
+        activeNote.body !== localBodyRef.current &&
+        !activeNote.isLocalDraft
+      ) {
+        setLocalTitle(activeNote.title || '');
+        setLocalBody(activeNote.body || '');
+      }
     }
   }, [activeNote]);
 
@@ -363,6 +404,8 @@ const NotesPage = () => {
     };
 
     // Instantly add to notes list so it is immediately visible
+    loadedNoteRef.current = { id: blank._id, clientId: blank.clientId };
+    hasUserEditedRef.current = false;
     dispatch(upsertNoteInList(blank));
     dispatch(setActiveNote(blank));
     setLocalTitle('');
@@ -380,9 +423,13 @@ const NotesPage = () => {
 
   // Handle Title Input Change
   const handleTitleChange = (newTitle) => {
+    hasUserEditedRef.current = true;
+    localTitleRef.current = newTitle;
     setLocalTitle(newTitle);
 
-    // Update Redux state immediately so list item updates in real-time
+    const currentBody = localBodyRef.current;
+
+    // Update Redux list preview immediately without clobbering editor state
     dispatch(
       updateActiveNoteDraft({
         title: newTitle,
@@ -402,18 +449,17 @@ const NotesPage = () => {
       clientId,
       draftData: {
         title: newTitle,
-        body: localBody,
+        body: currentBody,
         pinned: currentNote.pinned,
         archived: currentNote.archived,
-        tags: extractTags(localBody),
+        tags: extractTags(currentBody),
       },
       baseVersion,
       onStatusChange: (statusObj) => {
         dispatch(setSaveStatus(statusObj));
       },
-      onSuccess: (savedNote) => {
-        dispatch(upsertNoteInList(savedNote));
-        dispatch(setActiveNote(savedNote));
+      onSuccess: (savedNote, meta) => {
+        dispatch(syncSavedNoteMeta({ note: savedNote, isLatest: meta?.isLatest }));
       },
     });
   };
@@ -427,12 +473,15 @@ const NotesPage = () => {
       return;
     }
 
+    hasUserEditedRef.current = true;
+    localBodyRef.current = newBody;
     setLocalBody(newBody);
 
-    const derivedTitle = localTitle.trim() || deriveTitle(newBody) || 'Untitled note';
+    const currentTitle = localTitleRef.current;
+    const derivedTitle = currentTitle.trim() || deriveTitle(newBody) || 'Untitled note';
     const extractedTags = extractTags(newBody);
 
-    // Update Redux state immediately for responsive title/snippet updates
+    // Update Redux list preview immediately for responsive title/snippet updates
     dispatch(
       updateActiveNoteDraft({
         body: newBody,
@@ -464,9 +513,8 @@ const NotesPage = () => {
       onStatusChange: (statusObj) => {
         dispatch(setSaveStatus(statusObj));
       },
-      onSuccess: (savedNote) => {
-        dispatch(upsertNoteInList(savedNote));
-        dispatch(setActiveNote(savedNote));
+      onSuccess: (savedNote, meta) => {
+        dispatch(syncSavedNoteMeta({ note: savedNote, isLatest: meta?.isLatest }));
       },
     });
   };
